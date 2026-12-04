@@ -67,3 +67,25 @@ Suggested `market.activity_evidence` values are:
 - `batch`: up to 1,000 accepted companies and 5,000 checked candidates. `batch_size` defaults to 50 and may be 1–100.
 
 `max_candidates` must be at least `target_accepted`. For a large campaign, use five times the accepted target as a starting ceiling when the likely acceptance rate is unknown. `max_pages_per_company` must not exceed 5 in either mode. Campaign fields guide discovery and evaluation; they never lower the three-evidence acceptance gate.
+
+## 海外展開パートナーを探す場合
+
+`find_expansion_partners` は商材未定でも使える。調査の目的と対象国を先に決め、1キャンペーンを1カ国にする。既存の `market.name` と `market.keywords` は必要。商品名・商品検索語と `buyer_types` は任意で、特定商材があれば通常どおり検索に使う。次の設定をキャンペーンに追加する。
+
+```json
+{
+  "objective": "find_expansion_partners",
+  "market": {"name": "ドイツ", "keywords": ["Germany", "Deutschland"]},
+  "partner_requirements": {
+    "scope": "業界横断。食品を扱う流通会社と、表示などに対応する進出支援会社を調べる",
+    "roles": ["import_wholesale", "sales_representation", "regulatory_support", "market_entry_support"],
+    "market_terms": ["Germany", "Deutschland", "German", "ドイツ", "Frankfurt am Main"],
+    "local_required_roles": []
+  }
+}
+```
+
+- `scope` は依頼者と合意した商材・業界の範囲や任せたい仕事。商材や業界を限定しない場合も、任せたい仕事を具体的に書く。
+- `roles` は採用できる役割。コードは `import_wholesale`（輸入・卸）、`sales_representation`（販売代理・販路開拓）、`regulatory_support`（規制対応支援）、`market_entry_support`（進出支援）。
+- `market_terms` は対象国を特定できる原語・表記・明確な都市名。対象国の証拠原文にいずれかが必要。EUや欧州全般のように対象国を特定できない語は入れない。
+- `local_required_roles` は、依頼者が現地拠点を必須とした役割だけを入れる。現地優先と現地必須を区別する。事例や日本からの調達実績を必須にする合意がある場合は、`scope` と `judgment_rules` に記録する。

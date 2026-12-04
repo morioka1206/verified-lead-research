@@ -10,7 +10,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from finalize_run import CSV_COLUMNS, csv_row
+from finalize_run import accepted_records, csv_columns, csv_row
 from export_review_workbook import write_sales_workbook
 from leadlib import canonicalize_url, company_key, finalize_record, utc_now, validate_campaign
 
@@ -200,11 +200,9 @@ def candidate_priority(candidate: dict[str, Any]) -> int:
     return value
 
 
-def accepted_count(connection: sqlite3.Connection) -> int:
-    return sum(
-        json.loads(row["record_json"]).get("verification_status") == "accepted"
-        for row in connection.execute("SELECT record_json FROM records")
-    )
+def accepted_count(connection: sqlite3.Connection, campaign: dict[str, Any]) -> int:
+    records = [json.loads(row["record_json"]) for row in connection.execute("SELECT record_json FROM records")]
+    return len(accepted_records(records, campaign))
 
 
 def checked_count(connection: sqlite3.Connection) -> int:
@@ -242,7 +240,7 @@ def next_batch(run_dir: Path) -> dict[str, Any]:
             "candidates_file": str(path),
         }
 
-    accepted = accepted_count(connection)
+    accepted = accepted_count(connection, campaign)
     checked = checked_count(connection)
     target = int(campaign["target_accepted"])
     maximum = int(campaign["max_candidates"])
@@ -310,11 +308,12 @@ def load_human_labels(path: Path) -> dict[str, tuple[str, str]]:
 
 def progress_summary(connection: sqlite3.Connection, campaign: dict[str, Any]) -> dict[str, Any]:
     status_counts = {status: 0 for status in ("accepted", "review", "rejected", "blocked")}
-    for row in connection.execute("SELECT record_json FROM records"):
-        status = json.loads(row["record_json"]).get("verification_status")
+    records = [json.loads(row["record_json"]) for row in connection.execute("SELECT record_json FROM records")]
+    for record in records:
+        status = record.get("verification_status")
         if status in status_counts:
             status_counts[status] += 1
-    accepted = status_counts["accepted"]
+    accepted = len(accepted_records(records, campaign))
     checked = sum(status_counts.values())
     target = int(campaign["target_accepted"])
     maximum = int(campaign["max_candidates"])
@@ -376,11 +375,10 @@ def export_outputs(run_dir: Path) -> dict[str, Any]:
     write_json(run_dir / "audit.json", records)
     write_json(run_dir / "summary.json", summary)
     labels = load_human_labels(run_dir / "leads.csv")
-    accepted = [record for record in records if record.get("verification_status") == "accepted"]
-    accepted = accepted[: int(campaign["target_accepted"])]
+    accepted = accepted_records(records, campaign)[: int(campaign["target_accepted"])]
     temporary = run_dir / "leads.csv.tmp"
     with temporary.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS)
+        writer = csv.DictWriter(handle, fieldnames=csv_columns(campaign))
         writer.writeheader()
         for record in accepted:
             row = csv_row(record)
@@ -389,7 +387,7 @@ def export_outputs(run_dir: Path) -> dict[str, Any]:
             row["human_notes"] = notes
             writer.writerow(row)
     temporary.replace(run_dir / "leads.csv")
-    write_sales_workbook(accepted, run_dir / "leads.xlsx")
+    write_sales_workbook(accepted, run_dir / "leads.xlsx", campaign)
     return summary
 
 

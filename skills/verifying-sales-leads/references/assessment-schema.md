@@ -53,3 +53,39 @@ Each assessment must use this shape:
 - `unclear`: 製造と販売を兼ねるなど、除外条件への該当を決められない
 
 すべての除外条件が `not_matched` の場合だけ最終 `accepted` になれる。`matched` は `rejected`、不足または `unclear` は `review` へ下がる。販売会社を探す案件では、商品を製造している証拠を販売・卸の証拠として代用しない。製造会社も許容するかどうかは、ヒアリングで決めた条件に従う。
+
+## 海外展開パートナーの評価
+
+`objective: find_expansion_partners` では、同じ3種類の根拠を以下の意味で使う。
+
+- `product` は、指定された商材・業界との関係。業界を限定しない場合は、依頼された仕事を扱える根拠。
+- `buyer_role` は、輸入・卸、販売代理、規制対応、進出支援など、実際に任せられる具体的な仕事。
+- `target_market` は、対象国での活動。現地拠点は所在地の情報、他国拠点は対象国向けの具体的な仕事の情報を確認する。国名が別の無関係な箇所に出ているだけでは採用しない。
+
+通常の評価に `partner` を追加する。
+
+```json
+{
+  "partner": {
+    "primary_category": "cross_industry_support",
+    "other_categories": [],
+    "office_location": "フランス・パリ",
+    "market_presence": "cross_border",
+    "office_evidence": {
+      "evidence_url": "https://example.com/contact",
+      "evidence_text_original": "Office in Paris, France"
+    },
+    "roles": [{
+      "role": "regulatory_support",
+      "evidence_url": "https://example.com/services/germany",
+      "evidence_text_original": "We review product labels for Germany.",
+      "evidence_text_ja": "ドイツ向けの商品表示を確認する。"
+    }]
+  }
+}
+```
+
+- 主分野は `food_beverage`、`lifestyle_crafts`、`beauty_daily_goods`、`machinery_parts_tools`、`materials_ingredients`、`cross_industry_support`、`other` のいずれか。同じ会社・別ブランドは、候補の段階でサイトと会社名を照合してまとめる。複数ジャンルを扱う場合は確かめられたものを `other_categories` に入れる。
+- `market_presence` は `local`、`cross_border`、`unconfirmed` のいずれか。現地拠点ありには、所在地の記述を含む `office_evidence` が必要。所在地が不明なら空欄にする。`cross_border` とするには所在地と対象国向けの業務を両方確認する。
+- 役割ごとに、対象国でその業務が提供されていると判断できる公式の原文とURLを付ける。業務の具体的な内容、自社で行う範囲、外部に取り次ぐ範囲は、分かるものを会社概要に日本語で記録する。
+- 日本との取引、公開された支援事例、仕入れ・提携窓口の情報は、確認できたものを会社概要などに根拠とともに添える。

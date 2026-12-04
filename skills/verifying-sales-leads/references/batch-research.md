@@ -110,7 +110,9 @@ Use the returned `candidates_file` with `crawl_candidates.py`. Save crawls and a
   --output runs/<timestamp>/batches/0001/crawls.json
 ```
 
-Before AI assessment, run the deterministic pre-screen:
+For `find_expansion_partners`, assess every crawl using the partner profile in [assessment-schema.md](assessment-schema.md). Skip the product-keyword pre-screen, decision builder, and product-specific audit. Pass the completed assessment array directly to the batch completion step. Keep one campaign per country.
+
+For product-led campaigns, before AI assessment, run the deterministic pre-screen:
 
 ```text
 <python> skills/verifying-sales-leads/scripts/prescreen.py screen \

@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from expansion_partners import OBJECTIVE, PARTNER_COLUMNS, partner_columns, unique_partners
 from leadlib import finalize_record, utc_now, validate_campaign
 
 
@@ -52,6 +53,12 @@ def claim_urls(record: dict[str, Any], claim_type: str) -> str:
     )
 
 
+def csv_columns(campaign: dict[str, Any]) -> list[str]:
+    if campaign.get("objective") == OBJECTIVE:
+        return CSV_COLUMNS + PARTNER_COLUMNS
+    return CSV_COLUMNS
+
+
 def csv_row(record: dict[str, Any]) -> dict[str, str]:
     return {
         "会社名": record.get("company_name") or "",
@@ -72,6 +79,7 @@ def csv_row(record: dict[str, Any]) -> dict[str, str]:
         "確認日時": record.get("checked_at") or "",
         "human_verdict": "",
         "human_notes": "",
+        **(partner_columns(record) if "partner" in record else {}),
     }
 
 
@@ -91,6 +99,13 @@ def deduplicate_crawls(crawls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [by_url[url] for url in ordered_urls] + anonymous
 
 
+def accepted_records(records: list[dict[str, Any]], campaign: dict[str, Any] | None) -> list[dict[str, Any]]:
+    accepted = [record for record in records if record.get("verification_status") == "accepted"]
+    if (campaign or {}).get("objective") == OBJECTIVE:
+        return unique_partners(accepted)
+    return accepted
+
+
 def finalize(
     crawls: list[dict[str, Any]],
     assessments: list[dict[str, Any]],
@@ -104,11 +119,12 @@ def finalize(
         candidate_url = (crawl.get("candidate") or {}).get("url")
         assessment = by_url.get(candidate_url, {"recommendation": "review", "claims": [], "uncertainties": ["AI assessment missing"]})
         records.append(finalize_record(crawl, assessment, campaign))
-    accepted = [record for record in records if record["verification_status"] == "accepted"][:target]
+    available = accepted_records(records, campaign)
+    accepted = available[:target]
     summary = {
         "generated_at": utc_now(),
         "candidates_checked": len(records),
-        "accepted_available": sum(record["verification_status"] == "accepted" for record in records),
+        "accepted_available": len(available),
         "accepted_exported": len(accepted),
         "target_accepted": target,
         "target_met": len(accepted) == target,
@@ -164,12 +180,12 @@ def main() -> int:
     (args.output_dir / "audit.json").write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (args.output_dir / "summary.json").write_text(json.dumps(result["summary"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     with (args.output_dir / "leads.csv").open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS)
+        writer = csv.DictWriter(handle, fieldnames=csv_columns(campaign))
         writer.writeheader()
         writer.writerows(csv_row(record) for record in result["accepted"])
     from export_review_workbook import write_sales_workbook
 
-    write_sales_workbook(result["accepted"], args.output_dir / "leads.xlsx")
+    write_sales_workbook(result["accepted"], args.output_dir / "leads.xlsx", campaign)
     print(json.dumps(result["summary"], ensure_ascii=False))
     return 0 if result["summary"]["target_met"] else 3
 

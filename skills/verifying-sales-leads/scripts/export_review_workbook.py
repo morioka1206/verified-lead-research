@@ -11,9 +11,13 @@ from typing import Any
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.formatting.rule import FormulaRule
+from openpyxl.utils import get_column_letter
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table, TableStyleInfo
+
+
+from expansion_partners import CATEGORY_NAMES, OBJECTIVE, PARTNER_COLUMNS, partner_columns, unique_partners
 
 
 SALES_HEADERS = [
@@ -149,8 +153,59 @@ def _add_table(sheet, name: str, ref: str) -> None:
     sheet.add_table(table)
 
 
-def write_sales_workbook(records: list[dict[str, Any]], output_path: Path) -> None:
+def _write_partner_workbook(records: list[dict[str, Any]], output_path: Path) -> None:
+    headers = [
+        "会社名", "公式URL", "問い合わせフォームURL", "公開の業務用メール",
+        *PARTNER_COLUMNS, "会社概要", "商材・業界の根拠URL", "対象国の根拠URL", "確認日時",
+    ]
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for record in unique_partners(records):
+        groups.setdefault(record["partner"]["primary_category"], []).append(record)
+
+    for category, title in CATEGORY_NAMES.items():
+        if category not in groups and groups:
+            continue
+        sheet = workbook.create_sheet(title if groups else "海外展開パートナー")
+        sheet.append(headers)
+        for cell in sheet[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="17324D")
+        for record in groups.get(category, []):
+            details = partner_columns(record)
+            values = [
+                record.get("company_name"), record.get("canonical_url"), _contact_forms(record), _emails(record),
+                *(details[key] for key in PARTNER_COLUMNS), record.get("company_overview_ja"),
+                claim_urls(record, "product"), claim_urls(record, "target_market"), record.get("checked_at"),
+            ]
+            sheet.append(["" if value is None else value for value in values])
+            for cell in sheet[sheet.max_row]:
+                cell.data_type = "s"
+                cell.alignment = Alignment(wrap_text=True, vertical="top")
+            for column in (2, 3, 11, 13, 14):
+                cell = sheet.cell(sheet.max_row, column)
+                if cell.value.startswith(("http://", "https://")) and " / " not in cell.value:
+                    cell.hyperlink = cell.value
+                    cell.style = "Hyperlink"
+        for i, width in enumerate((30, 32, 32, 28, 20, 25, 26, 18, 24, 30, 38, 52, 36, 36, 23), 1):
+            sheet.column_dimensions[get_column_letter(i)].width = width
+        sheet.freeze_panes = "B2"
+        sheet.auto_filter.ref = f"A1:O{sheet.max_row}"
+        sheet.sheet_view.showGridLines = False
+        if not groups:
+            break
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(output_path)
+
+
+def write_sales_workbook(
+    records: list[dict[str, Any]], output_path: Path, campaign: dict[str, Any] | None = None
+) -> None:
     """Write the complete accepted list without quality-review input columns."""
+    if (campaign or {}).get("objective") == OBJECTIVE or any("partner" in record for record in records):
+        _write_partner_workbook(records, output_path)
+        return
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "営業リスト"
@@ -333,20 +388,29 @@ def main() -> int:
     args = parser.parse_args()
     records = json.loads(args.audit.read_text(encoding="utf-8"))
     accepted = [item for item in records if item.get("verification_status") == "accepted"]
+    partner_search = any("partner" in item for item in records)
+    if partner_search:
+        accepted = unique_partners(accepted)
     if args.mode == "sales":
         exported = accepted
-        write_sales_workbook(exported, args.output)
-        sheet_name = "営業リスト"
-        expected_rows = 4 + len(exported)
+        campaign = {"objective": OBJECTIVE} if partner_search else None
+        write_sales_workbook(exported, args.output, campaign)
     else:
         sample_size = len(accepted) if args.all else args.sample_size
         exported = select_quality_sample(accepted, sample_size)
         write_review_workbook(exported, args.output)
-        sheet_name = "確認リスト"
-        expected_rows = 6 + len(exported)
     loaded = load_workbook(args.output, read_only=True)
-    if loaded[sheet_name].max_row != expected_rows:
-        raise RuntimeError("Excel row count verification failed")
+    try:
+        if args.mode == "sales" and partner_search:
+            actual_rows = sum(sheet.max_row - 1 for sheet in loaded.worksheets)
+        elif args.mode == "sales":
+            actual_rows = loaded["営業リスト"].max_row - 4
+        else:
+            actual_rows = loaded["確認リスト"].max_row - 6
+        if actual_rows != len(exported):
+            raise RuntimeError("Excel row count verification failed")
+    finally:
+        loaded.close()
     print(json.dumps({"output": str(args.output), "mode": args.mode, "rows": len(exported)}, ensure_ascii=False))
     return 0
 

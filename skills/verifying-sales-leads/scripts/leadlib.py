@@ -23,6 +23,8 @@ from urllib.parse import quote, unquote, urlencode, urljoin, urlparse, urlunpars
 from urllib.request import HTTPRedirectHandler, Request, build_opener, getproxies, proxy_bypass
 from urllib.robotparser import RobotFileParser
 
+from expansion_partners import OBJECTIVE, validate_requirements, verify_partner
+
 
 USER_AGENT = "VerifiedLeadResearch/1.0"
 MAX_HTML_BYTES = 2_000_000
@@ -133,26 +135,30 @@ def validate_campaign(campaign: Any) -> list[str]:
     market = campaign.get("market") or {}
     if not campaign.get("id"):
         errors.append("id is required")
-    if not product.get("name"):
+    partner_search = campaign.get("objective") == OBJECTIVE
+    if partner_search:
+        errors.extend(validate_requirements(campaign.get("partner_requirements")))
+    if not partner_search and not product.get("name"):
         errors.append("product.name is required")
-    if not product.get("keywords"):
+    if not partner_search and not product.get("keywords"):
         errors.append("product.keywords must not be empty")
     if not market.get("name"):
         errors.append("market.name is required")
     if not market.get("keywords"):
         errors.append("market.keywords must not be empty")
-    if not campaign.get("buyer_types"):
-        errors.append("buyer_types must not be empty")
-    evidence = campaign.get("product_evidence")
-    if not isinstance(evidence, dict):
-        errors.append("product_evidence is required: decide in the intake what counts as product evidence (see references/intake-interview.md)")
-    else:
-        if evidence.get("rule") not in PRODUCT_EVIDENCE_RULES:
-            errors.append("product_evidence.rule must be one of: " + ", ".join(sorted(PRODUCT_EVIDENCE_RULES)))
-        if not str(evidence.get("summary_ja") or "").strip():
-            errors.append("product_evidence.summary_ja is required")
-        if evidence.get("rule") == "can_use" and not evidence.get("prescreen_keywords"):
-            errors.append("product_evidence.prescreen_keywords must not be empty when rule is can_use")
+    if not partner_search:
+        if not campaign.get("buyer_types"):
+            errors.append("buyer_types must not be empty")
+        evidence = campaign.get("product_evidence")
+        if not isinstance(evidence, dict):
+            errors.append("product_evidence is required: decide in the intake what counts as product evidence (see references/intake-interview.md)")
+        else:
+            if evidence.get("rule") not in PRODUCT_EVIDENCE_RULES:
+                errors.append("product_evidence.rule must be one of: " + ", ".join(sorted(PRODUCT_EVIDENCE_RULES)))
+            if not str(evidence.get("summary_ja") or "").strip():
+                errors.append("product_evidence.summary_ja is required")
+            if evidence.get("rule") == "can_use" and not evidence.get("prescreen_keywords"):
+                errors.append("product_evidence.prescreen_keywords must not be empty when rule is can_use")
     rules = campaign.get("judgment_rules", [])
     if not isinstance(rules, list) or not all(isinstance(rule, str) and rule.strip() for rule in rules):
         errors.append("judgment_rules must be a list of non-empty sentences (answers to the intake checklist)")
@@ -1063,12 +1069,23 @@ def finalize_record(
 ) -> dict[str, Any]:
     pages = crawl.get("pages") or []
     scope_url = crawl.get('company_scope_url') or crawl.get('canonical_url') or (crawl.get('candidate') or {}).get('url')
-    if scope_url and (crawl.get('company_scope_url') or _shared_host(urlparse(scope_url).hostname or '')):
+    partner_search = bool(campaign and campaign.get("objective") == OBJECTIVE)
+    if scope_url and (partner_search or crawl.get("company_scope_url") or _shared_host(urlparse(scope_url).hostname or "")):
         pages = [p for p in pages if p.get('url') and same_site(p['url'], scope_url)]
     valid_claims, claim_errors = validate_claims(assessment.get("claims"), pages)
     exclusion_checks, exclusion_errors = validate_exclusion_checks(
         assessment.get("exclusion_checks"), campaign
     )
+    partner = None
+    partner_errors = []
+    if partner_search and campaign:
+        partner, partner_errors = verify_partner(
+            campaign, assessment, valid_claims, lambda claim: evidence_exists(claim, pages)
+        )
+        if not crawl.get("canonical_url") or not (
+            assessment.get("company_name") or (pages and pages[0].get("company_name_hint"))
+        ):
+            partner_errors.append("Partner requires a company name and official URL")
     claim_types = {claim["type"] for claim in valid_claims}
     recommendation = assessment.get("recommendation", "review")
     matched_exclusions = [
@@ -1092,6 +1109,7 @@ def finalize_record(
         recommendation == "accepted"
         and REQUIRED_CLAIM_TYPES.issubset(claim_types)
         and exclusions_clear
+        and not partner_errors
     ):
         status = "accepted"
         reason = None
@@ -1107,6 +1125,7 @@ def finalize_record(
         uncertainties.append('Retrieved text has unresolved decoding corruption')
     uncertainties.extend(claim_errors)
     uncertainties.extend(exclusion_errors)
+    uncertainties.extend(partner_errors)
     uncertainties.extend(f"Excluded type is unclear: {item}" for item in unclear_exclusions)
     missing = sorted(REQUIRED_CLAIM_TYPES - claim_types)
     if status == "review" and missing:
@@ -1116,7 +1135,7 @@ def finalize_record(
         "company_name": company_name,
         "canonical_url": crawl.get("canonical_url"),
         "final_url": crawl.get("final_url"),
-        "country": assessment.get("country"),
+        "country": (partner or {}).get("target_market") or assessment.get("country"),
         "company_type": assessment.get("company_type"),
         "company_overview_ja": assessment.get("company_overview_ja"),
         "emails": crawl.get("emails") or [],
@@ -1124,6 +1143,7 @@ def finalize_record(
         "assessment_recommendation": recommendation,
         "verification_status": status,
         "claims": valid_claims,
+        **({"partner": partner} if partner is not None else {}),
         "exclusion_checks": exclusion_checks,
         "uncertainties": list(dict.fromkeys(uncertainties)),
         "rejection_reason": reason,
